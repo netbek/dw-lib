@@ -1,4 +1,4 @@
-from dw_lib.peerdb import PeerDB
+from dw_lib.peerdb import find_config_file, PeerDB
 from pathlib import Path
 from pydantic import ValidationError
 
@@ -226,3 +226,73 @@ class TestConfigClient:
 
         with pytest.raises(ValidationError):
             peerdb.config  # noqa: B018
+
+
+class TestConfigPathResolution:
+    """Tests for config file path normalisation and rendering."""
+
+    def write_config(self, config_file: Path) -> Path:
+        """Write a minimal PeerDB config and return its path."""
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        config_file.write_text("client:\n  peerdb_ui_url: http://localhost:3000\n")
+
+        return config_file
+
+    def test_find_config_file_resolves_parent_segments(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Test that PEERDB_CONFIG_FILE with .. returns a canonical path."""
+        config_file = self.write_config(tmp_path / "admin" / "peerdb.yaml")
+        (tmp_path / "admin" / "sub").mkdir()
+        config_with_parent = tmp_path / "admin" / "sub" / ".." / "peerdb.yaml"
+        monkeypatch.setenv("PEERDB_CONFIG_FILE", str(config_with_parent))
+
+        assert find_config_file() == config_file.resolve()
+
+    def test_find_config_file_relative_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """Test that a relative PEERDB_CONFIG_FILE resolves from the cwd."""
+        config_file = self.write_config(tmp_path / "peerdb.yaml")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("PEERDB_CONFIG_FILE", "peerdb.yaml")
+
+        assert find_config_file() == config_file.resolve()
+
+    def test_find_config_file_expands_tilde(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """Test that PEERDB_CONFIG_FILE expands ~."""
+        config_file = self.write_config(tmp_path / "peerdb.yaml")
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("PEERDB_CONFIG_FILE", "~/peerdb.yaml")
+
+        assert find_config_file() == config_file.resolve()
+
+    def test_find_config_file_missing_keeps_original_error_message(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Test that the error message reports the path as configured."""
+        missing = str(tmp_path / "missing" / ".." / "peerdb.yaml")
+        monkeypatch.setenv("PEERDB_CONFIG_FILE", missing)
+
+        with pytest.raises(FileNotFoundError, match="PEERDB_CONFIG_FILE"):
+            find_config_file()
+
+    def test_config_with_parent_segments(self, tmp_path: Path):
+        """Test that PeerDB renders a config path containing .. segments."""
+        self.write_config(tmp_path / "admin" / "peerdb.yaml")
+        (tmp_path / "admin" / "sub").mkdir()
+        config_with_parent = tmp_path / "admin" / "sub" / ".." / "peerdb.yaml"
+
+        assert str(PeerDB(config_file=config_with_parent).config.client.peerdb_ui_url) == (
+            "http://localhost:3000/"
+        )
+
+    def test_config_from_env_with_parent_segments(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Test that PeerDB renders PEERDB_CONFIG_FILE containing .. segments."""
+        self.write_config(tmp_path / "admin" / "peerdb.yaml")
+        (tmp_path / "admin" / "sub").mkdir()
+        monkeypatch.setenv(
+            "PEERDB_CONFIG_FILE", str(tmp_path / "admin" / "sub" / ".." / "peerdb.yaml")
+        )
+
+        assert str(PeerDB().config.client.peerdb_ui_url) == "http://localhost:3000/"

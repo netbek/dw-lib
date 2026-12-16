@@ -3169,12 +3169,12 @@ def find_config_file() -> Path:
     config_file = os.environ.get("PEERDB_CONFIG_FILE")
 
     if config_file:
-        config_path = Path(config_file)
+        config_path = Path(config_file).expanduser()
 
         if not config_path.exists():
             raise FileNotFoundError(f"PEERDB_CONFIG_FILE '{config_file}' not found")
 
-        return config_path
+        return config_path.resolve()
 
     filename = "peerdb.yaml"
     cwd = os.getcwd()
